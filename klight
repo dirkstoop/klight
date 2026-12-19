@@ -9,7 +9,9 @@ LIGHT COMMANDS (act on the selected / default device(s)):
     klight off                    Turn off (remembers current look first)
     klight brightness 0.4         Set brightness, 0.0 - 1.0  (alias: bri)
     klight cct 4500               Set color temperature in Kelvin (clipped to range)
-    klight 0.15 3500              Set brightness and color temperature together
+    klight 0.15 3500              Set brightness and/or color temperature with bare
+                                    numbers, in any order: up to 1 is brightness,
+                                    higher is Kelvin (klight 0.15, klight 3500)
     klight preset studio          Apply a stored preset           (alias: p studio)
     klight preset -store studio   Store CURRENT state as a preset (alias: p --s studio)
     klight preset -delete studio  Delete preset(s)                (alias: p --d studio)
@@ -52,6 +54,7 @@ https://buymeacoffee.com/dirkstoop
 """
 
 import json
+import math
 import os
 import re
 import socket
@@ -382,21 +385,25 @@ def do_cct(cfg, name, dev, rest):
     put_light(dev, light)
     record_last_settings(cfg, name, light)
     out_of_range = not KELVIN_WARMEST <= rest["asked"] <= KELVIN_COOLEST
-    note = f" (clipped from {rest['asked']}K)" if out_of_range else ""
+    note = f" (clipped from {rest['asked']:g}K)" if out_of_range else ""
     print(f"[{name}] {rest['clipped']}K{note}. ({describe(light)})")
 
 
 def do_set(cfg, name, dev, rest):
-    """Brightness + CCT in one read/write: `klight 0.15 3500`."""
+    """Bare numbers: `klight 0.15 3500`, `klight 0.15`, `klight 3500`."""
     light = get_light(dev)
-    light["brightness"] = rest["brightness"]
-    light["temperature"] = rest["mired"]
+    parts = []
+    if "brightness" in rest:
+        light["brightness"] = rest["brightness"]
+        parts.append(f"brightness {brightness_to_frac(rest['brightness'])}")
+    if "mired" in rest:
+        light["temperature"] = rest["mired"]
+        out_of_range = not KELVIN_WARMEST <= rest["asked"] <= KELVIN_COOLEST
+        note = f" (clipped from {rest['asked']:g}K)" if out_of_range else ""
+        parts.append(f"{rest['clipped']}K{note}")
     put_light(dev, light)
     record_last_settings(cfg, name, light)
-    out_of_range = not KELVIN_WARMEST <= rest["asked"] <= KELVIN_COOLEST
-    note = f" (clipped from {rest['asked']}K)" if out_of_range else ""
-    print(f"[{name}] brightness {brightness_to_frac(rest['brightness'])}, "
-          f"{rest['clipped']}K{note}. ({describe(light)})")
+    print(f"[{name}] {', '.join(parts)}. ({describe(light)})")
 
 
 def do_status(cfg, name, dev, rest):
@@ -514,16 +521,31 @@ def parse_light_args(command, rest):
         if not rest:
             die("usage: klight cct <kelvin>")
         try:
-            asked = int(float(rest[0]))
-        except (ValueError, OverflowError):
+            asked = float(rest[0])
+        except ValueError:
+            asked = None
+        if asked is None or not math.isfinite(asked):
             die(f"invalid temperature '{rest[0]}' (expected Kelvin, e.g. 4500)")
         mired = kelvin_to_mired(asked)
         out.update(asked=asked, mired=mired, clipped=mired_to_kelvin(mired))
     elif command == "set":
-        if len(rest) != 2:
-            die("usage: klight <brightness 0.0-1.0> <kelvin>   e.g. klight 0.15 3500")
-        out.update(parse_light_args("brightness", [rest[0]]))
-        out.update(parse_light_args("cct", [rest[1]]))
+        # Numbers up to 1 are brightness, higher ones are Kelvin; any order.
+        usage = ("usage: klight [<brightness 0.0-1.0>] [<kelvin>]   "
+                 "e.g. klight 0.15 3500, klight 0.15, klight 3500")
+        if not 1 <= len(rest) <= 2:
+            die(usage)
+        kinds = {}
+        for tok in rest:
+            try:
+                kind = "brightness" if float(tok) <= 1 else "cct"
+            except ValueError:
+                die(f"'{tok}' isn't a number. {usage}")
+            if kind in kinds:
+                die(f"got two {'brightness values' if kind == 'brightness' else 'color temperatures'} "
+                    f"({kinds[kind]} and {tok}). Numbers up to 1 are brightness, higher are Kelvin.")
+            kinds[kind] = tok
+        for kind, tok in kinds.items():
+            out.update(parse_light_args(kind, [tok]))
     elif command == "name":
         if not rest:
             die('usage: klight name "New Name"')
@@ -974,7 +996,7 @@ def main():
 
     command, rest = argv[0], argv[1:]
     command = COMMAND_ALIASES.get(command, command)
-    if _is_number(command):  # `klight 0.15 3500` -> brightness + cct
+    if _is_number(command):  # `klight 0.15 3500` / `klight 0.15` / `klight 3500`
         command, rest = "set", argv
     cfg = load_config()
 
