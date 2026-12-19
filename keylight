@@ -1,0 +1,655 @@
+#!/usr/bin/env python3
+"""keylight — a tiny CLI to control Elgato Key Lights (incl. the older Mk2).
+
+Talks to each light's local REST API (http://<host>:9123/elgato/...) and uses
+macOS's built-in `dns-sd` (Bonjour/mDNS) to discover lights. No third-party deps.
+
+LIGHT COMMANDS (act on the selected / default device(s)):
+    keylight on                     Turn on to last-known settings (no-op if already on)
+    keylight off                    Turn off (remembers current look first)
+    keylight brightness 0.4         Set brightness, 0.0 - 1.0
+    keylight cct 4500               Set color temperature in Kelvin (clipped to range)
+    keylight preset studio          Apply a stored preset
+    keylight preset -store studio   Store the light's CURRENT state as a preset
+    keylight preset                 List presets
+    keylight status                 Show current on/brightness/cct state
+    keylight info                   Firmware, serial, IP, model, supported CCT range
+    keylight identify               Flash the light to locate it
+    keylight name "Studio Key"      Rename the light (its displayName)
+    keylight poweron                Show power-on behavior
+    keylight poweron restore        On power-up, restore last used state
+    keylight poweron fixed 0.2 4500 On power-up, use a fixed brightness/CCT
+
+DEVICE MANAGEMENT:
+    keylight detect                 Scan the LAN and remember lights (--name NAME)
+    keylight devices                List known devices (numbered; * = a default)
+    keylight remove <name|#>...     Forget device(s)
+    keylight default <name|#>...    Set the default device(s); on/off/etc. fan out to all
+
+DEVICE SELECTION (works on any light command, anywhere on the line):
+    -d, --device <sel>              Select device(s): by name or by list number.
+                                    Comma-separated and/or repeatable:
+                                      keylight on -d 1,3
+                                      keylight off -d studio -d desk
+                                    If omitted, the default device(s) are used.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+CONFIG_DIR = os.path.expanduser("~/.config/keylight")
+CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
+SERVICE_TYPE = "_elg._tcp"
+DEFAULT_PORT = 9123
+HTTP_TIMEOUT = 4
+
+# Elgato color-temperature range. The API value is "mired-ish" (~1e6 / kelvin):
+#   2900K -> 344 (warmest)      7000K -> 143 (coolest)
+MIRED_MIN = 143
+MIRED_MAX = 344
+KELVIN_WARMEST = 2900   # == MIRED_MAX
+KELVIN_COOLEST = 7000   # == MIRED_MIN
+
+# Power-on behavior values written by Elgato Control Center.
+POWERON_FIXED = 1    # use powerOnBrightness / powerOnTemperature
+POWERON_RESTORE = 2  # restore last used state
+
+
+# --------------------------------------------------------------------------- #
+# Config persistence
+# --------------------------------------------------------------------------- #
+def load_config():
+    try:
+        with open(CONFIG_PATH) as f:
+            cfg = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        cfg = {}
+    cfg.setdefault("devices", {})
+    cfg.setdefault("presets", {})
+    # Migrate a single default_device (older config) to the list form.
+    if "default_devices" not in cfg:
+        d = cfg.pop("default_device", None)
+        cfg["default_devices"] = [d] if d else []
+    return cfg
+
+
+def save_config(cfg):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    tmp = CONFIG_PATH + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(cfg, f, indent=2)
+    os.replace(tmp, CONFIG_PATH)
+
+
+# --------------------------------------------------------------------------- #
+# Unit conversions
+# --------------------------------------------------------------------------- #
+def kelvin_to_mired(kelvin):
+    return max(MIRED_MIN, min(MIRED_MAX, round(1_000_000 / kelvin)))
+
+
+def mired_to_kelvin(mired):
+    return round(1_000_000 / mired)
+
+
+def frac_to_brightness(frac):
+    return max(0, min(100, round(float(frac) * 100)))
+
+
+def brightness_to_frac(b):
+    return round(b / 100, 2)
+
+
+# --------------------------------------------------------------------------- #
+# Discovery via dns-sd (Bonjour/mDNS)
+# --------------------------------------------------------------------------- #
+def _run_dns_sd(args, duration):
+    try:
+        proc = subprocess.Popen(
+            ["dns-sd"] + args,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        )
+    except FileNotFoundError:
+        die("dns-sd not found. This tool needs macOS (Bonjour) for discovery.")
+    lines = []
+    t = threading.Thread(target=lambda: lines.extend(proc.stdout), daemon=True)
+    t.start()
+    time.sleep(duration)
+    proc.terminate()
+    try:
+        proc.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    return lines
+
+
+def discover(duration=2.5):
+    found, seen = [], set()
+    for line in _run_dns_sd(["-B", SERVICE_TYPE, "local."], duration):
+        if not re.search(r"\bAdd\b", line) or SERVICE_TYPE + "." not in line:
+            continue
+        name = line.split(SERVICE_TYPE + ".", 1)[1].strip()
+        if name and name not in seen:
+            seen.add(name)
+            found.append(name)
+
+    devices = []
+    for service_name in found:
+        host, port = _resolve(service_name)
+        if host:
+            devices.append({"service_name": service_name, "host": host, "port": port})
+    return devices
+
+
+def _resolve(service_name, duration=2.0):
+    for line in _run_dns_sd(["-L", service_name, SERVICE_TYPE, "local."], duration):
+        m = re.search(r"can be reached at\s+(\S+?):(\d+)", line)
+        if m:
+            return m.group(1).rstrip("."), int(m.group(2))
+    return None, None
+
+
+# --------------------------------------------------------------------------- #
+# REST API
+# --------------------------------------------------------------------------- #
+def _base(dev):
+    return f"http://{dev['host']}:{dev['port']}/elgato"
+
+
+def _get(url):
+    with urllib.request.urlopen(url, timeout=HTTP_TIMEOUT) as r:
+        return json.load(r)
+
+
+def _send(url, obj, method):
+    body = json.dumps(obj).encode()
+    req = urllib.request.Request(
+        url, data=body, method=method,
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
+        raw = r.read()
+    return json.loads(raw) if raw else {}
+
+
+def get_light(dev):
+    return _get(_base(dev) + "/lights")["lights"][0]
+
+
+def put_light(dev, light):
+    return _send(_base(dev) + "/lights", {"numberOfLights": 1, "lights": [light]}, "PUT")
+
+
+def get_info(dev):
+    return _get(_base(dev) + "/accessory-info")
+
+
+def set_name(dev, name):
+    return _send(_base(dev) + "/accessory-info", {"displayName": name}, "PUT")
+
+
+def get_settings(dev):
+    return _get(_base(dev) + "/lights/settings")
+
+
+def put_settings(dev, settings):
+    return _send(_base(dev) + "/lights/settings", settings, "PUT")
+
+
+def identify(dev):
+    return _send(_base(dev) + "/identify", {}, "POST")
+
+
+# --------------------------------------------------------------------------- #
+# Helpers
+# --------------------------------------------------------------------------- #
+def die(msg, code=1):
+    print(f"keylight: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def ordered_devices(cfg):
+    """Devices as an ordered list of (name, dev) — index matches `keylight devices`."""
+    return list(cfg["devices"].items())
+
+
+def record_last_settings(cfg, name, light):
+    if light.get("on") == 1:
+        cfg["devices"][name]["last_settings"] = {
+            "brightness": light.get("brightness", 20),
+            "temperature": light.get("temperature", 213),
+        }
+
+
+def describe(light):
+    on = "on" if light.get("on") == 1 else "off"
+    b = light.get("brightness")
+    t = light.get("temperature")
+    k = f"{mired_to_kelvin(t)}K" if t else "?"
+    bf = brightness_to_frac(b) if isinstance(b, int) else "?"
+    return f"{on}, brightness {bf} ({b}%), {k}"
+
+
+def _slug(service_name):
+    return re.sub(r"[^a-zA-Z0-9]+", "-", service_name).strip("-").lower() or "keylight"
+
+
+def resolve_selector(cfg, sel):
+    """Map one selector (name or 1-based index) to a device name."""
+    devices = ordered_devices(cfg)
+    if sel.isdigit():
+        i = int(sel)
+        if not (1 <= i <= len(devices)):
+            die(f"device #{i} out of range (have {len(devices)}). See `keylight devices`.")
+        return devices[i - 1][0]
+    if sel not in cfg["devices"]:
+        die(f"unknown device '{sel}'. Known: {', '.join(cfg['devices']) or '(none)'}")
+    return sel
+
+
+def select_targets(cfg, selectors):
+    """Return [(name, dev), ...] for a light command, auto-detecting if needed."""
+    if not cfg["devices"]:
+        print("No known devices yet — scanning the network...")
+        found = discover()
+        if not found:
+            die("no Key Light found. Make sure it's powered and on this network.")
+        cfg["devices"]["keylight"] = found[0]
+        cfg["default_devices"] = ["keylight"]
+        save_config(cfg)
+        print(f"Found and saved 'keylight' ({found[0]['service_name']}).")
+        return [("keylight", cfg["devices"]["keylight"])]
+
+    if selectors:
+        names, seen = [], set()
+        for sel in selectors:
+            n = resolve_selector(cfg, sel)
+            if n not in seen:
+                seen.add(n)
+                names.append(n)
+    else:
+        names = [n for n in cfg.get("default_devices", []) if n in cfg["devices"]]
+        if not names:
+            if len(cfg["devices"]) == 1:
+                names = list(cfg["devices"])
+            else:
+                die("no default device set. Use `keylight default <name|#>` "
+                    "or pass `-d <name|#>`.")
+    return [(n, cfg["devices"][n]) for n in names]
+
+
+# --------------------------------------------------------------------------- #
+# Light commands (run once per selected device)
+# --------------------------------------------------------------------------- #
+def do_on(cfg, name, dev, rest):
+    light = get_light(dev)
+    if light.get("on") == 1:
+        record_last_settings(cfg, name, light)
+        print(f"[{name}] already on — no change. ({describe(light)})")
+        return
+    last = dev.get("last_settings", {"brightness": 20, "temperature": 213})
+    new = {"on": 1, "brightness": last["brightness"], "temperature": last["temperature"]}
+    put_light(dev, new)
+    print(f"[{name}] on. ({describe(new)})")
+
+
+def do_off(cfg, name, dev, rest):
+    light = get_light(dev)
+    record_last_settings(cfg, name, light)
+    light["on"] = 0
+    put_light(dev, light)
+    print(f"[{name}] off.")
+
+
+def do_brightness(cfg, name, dev, rest):
+    b = rest["brightness"]
+    light = get_light(dev)
+    light["brightness"] = b
+    put_light(dev, light)
+    record_last_settings(cfg, name, light)
+    print(f"[{name}] brightness {brightness_to_frac(b)} ({b}%). ({describe(light)})")
+
+
+def do_cct(cfg, name, dev, rest):
+    mired = rest["mired"]
+    light = get_light(dev)
+    light["temperature"] = mired
+    put_light(dev, light)
+    record_last_settings(cfg, name, light)
+    note = f" (clipped to {rest['clipped']}K)" if rest["clipped"] != rest["asked"] else ""
+    print(f"[{name}] {rest['clipped']}K{note}. ({describe(light)})")
+
+
+def do_status(cfg, name, dev, rest):
+    light = get_light(dev)
+    record_last_settings(cfg, name, light)
+    print(f"[{name}] {dev['host']}:{dev['port']} — {describe(light)}")
+
+
+def do_identify(cfg, name, dev, rest):
+    identify(dev)
+    print(f"[{name}] identifying (the light should flash).")
+
+
+def do_info(cfg, name, dev, rest):
+    info = get_info(dev)
+    fw = info.get("firmwareVersion", "?")
+    build = info.get("firmwareBuildNumber")
+    fw_str = f"{fw} ({build})" if build is not None else fw
+    print(f"[{name}]")
+    print(f"  Device:          {info.get('displayName') or info.get('productName', '?')}")
+    print(f"  Product:         {info.get('productName', '?')}")
+    print(f"  Firmware:        {fw_str}")
+    print(f"  Serial Number:   {info.get('serialNumber', '?')}")
+    print(f"  IP Address:      {dev['host']}:{dev['port']}")
+    if "hardwareBoardType" in info:
+        print(f"  HW board type:   {info['hardwareBoardType']}")
+    print(f"  Supported CCT:   {KELVIN_WARMEST}K – {KELVIN_COOLEST}K")
+
+
+def do_name(cfg, name, dev, rest):
+    new_name = rest["name"]
+    set_name(dev, new_name)
+    cfg["devices"][name]["display_name"] = new_name
+    print(f"[{name}] renamed light to '{new_name}'. "
+          f"(Run `keylight detect` if its network name changed.)")
+
+
+def do_poweron(cfg, name, dev, rest):
+    s = get_settings(dev)
+    action = rest["action"]
+
+    if action == "show":
+        beh = s.get("powerOnBehavior")
+        label = {POWERON_FIXED: "fixed (use the power-on values below)",
+                 POWERON_RESTORE: "restore last used state"}.get(beh, f"raw={beh}")
+        b = s.get("powerOnBrightness", "?")
+        t = s.get("powerOnTemperature")
+        k = f"{mired_to_kelvin(t)}K" if t else "?"
+        print(f"[{name}] power-on behavior: {label}")
+        print(f"         fixed values: brightness {brightness_to_frac(b) if isinstance(b,int) else b} "
+              f"({b}%), {k}")
+        return
+
+    if action == "restore":
+        s["powerOnBehavior"] = POWERON_RESTORE
+        put_settings(dev, s)
+        print(f"[{name}] power-on behavior set to: restore last used state.")
+        return
+
+    # fixed
+    s["powerOnBehavior"] = POWERON_FIXED
+    if rest.get("brightness") is not None:
+        s["powerOnBrightness"] = rest["brightness"]
+    if rest.get("mired") is not None:
+        s["powerOnTemperature"] = rest["mired"]
+    put_settings(dev, s)
+    b = s.get("powerOnBrightness", "?")
+    k = f"{mired_to_kelvin(s['powerOnTemperature'])}K" if s.get("powerOnTemperature") else "?"
+    print(f"[{name}] power-on behavior set to fixed: brightness "
+          f"{brightness_to_frac(b) if isinstance(b,int) else b} ({b}%), {k}.")
+
+
+# Commands that must act on exactly one device.
+SINGLE_TARGET = {"name"}
+
+LIGHT_COMMANDS = {
+    "on": do_on, "off": do_off, "brightness": do_brightness, "cct": do_cct,
+    "status": do_status, "identify": do_identify, "info": do_info,
+    "name": do_name, "poweron": do_poweron, "preset": None,  # preset handled specially
+}
+
+
+# --------------------------------------------------------------------------- #
+# Argument pre-parsing for light commands
+# --------------------------------------------------------------------------- #
+def parse_light_args(command, rest):
+    """Validate/convert args once (so multi-device runs fail fast and consistently)."""
+    out = {}
+    if command == "brightness":
+        if not rest:
+            die("usage: keylight brightness <0.0-1.0>")
+        try:
+            out["brightness"] = frac_to_brightness(rest[0])
+        except ValueError:
+            die(f"invalid brightness '{rest[0]}' (expected 0.0-1.0)")
+    elif command == "cct":
+        if not rest:
+            die("usage: keylight cct <kelvin>")
+        try:
+            asked = int(float(rest[0]))
+        except ValueError:
+            die(f"invalid temperature '{rest[0]}' (expected Kelvin, e.g. 4500)")
+        mired = kelvin_to_mired(asked)
+        out.update(asked=asked, mired=mired, clipped=mired_to_kelvin(mired))
+    elif command == "name":
+        if not rest:
+            die('usage: keylight name "New Name"')
+        out["name"] = " ".join(rest)
+    elif command == "poweron":
+        if not rest:
+            out["action"] = "show"
+        elif rest[0] == "restore":
+            out["action"] = "restore"
+        elif rest[0] == "fixed":
+            out["action"] = "fixed"
+            out["brightness"] = out["mired"] = None
+            if len(rest) >= 2:
+                try:
+                    out["brightness"] = frac_to_brightness(rest[1])
+                except ValueError:
+                    die(f"invalid brightness '{rest[1]}' (expected 0.0-1.0)")
+            if len(rest) >= 3:
+                try:
+                    out["mired"] = kelvin_to_mired(int(float(rest[2])))
+                except ValueError:
+                    die(f"invalid temperature '{rest[2]}' (expected Kelvin)")
+        else:
+            die("usage: keylight poweron [restore | fixed [<brightness> <kelvin>]]")
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# preset (special: list / store / apply)
+# --------------------------------------------------------------------------- #
+def cmd_preset(cfg, targets, rest):
+    presets = cfg["presets"]
+
+    if not rest:  # list
+        if not presets:
+            print("No presets. Store one with: keylight preset -store <name>")
+            return
+        print("Presets:")
+        for pname, p in presets.items():
+            k = f"{mired_to_kelvin(p['temperature'])}K" if p.get("temperature") else "?"
+            print(f"  {pname}: brightness {brightness_to_frac(p['brightness'])}, {k}"
+                  f"{', on' if p.get('on') == 1 else ''}")
+        return
+
+    if rest[0] in ("-store", "--store"):  # store from current state
+        if len(rest) < 2:
+            die("usage: keylight preset -store <name>")
+        pname = rest[1]
+        name, dev = targets[0]  # snapshot from the first selected device
+        light = get_light(dev)
+        presets[pname] = {
+            "on": light.get("on", 1),
+            "brightness": light.get("brightness", 20),
+            "temperature": light.get("temperature", 213),
+        }
+        save_config(cfg)
+        print(f"Stored preset '{pname}' from [{name}]'s current state. ({describe(light)})")
+        return
+
+    # apply to all targets
+    pname = rest[0]
+    if pname not in presets:
+        die(f"unknown preset '{pname}'. Known: {', '.join(presets) or '(none)'}")
+    p = presets[pname]
+    for name, dev in targets:
+        light = get_light(dev)
+        light.update(p)
+        put_light(dev, light)
+        record_last_settings(cfg, name, light)
+        print(f"[{name}] applied preset '{pname}'. ({describe(light)})")
+    save_config(cfg)
+
+
+# --------------------------------------------------------------------------- #
+# Device-management commands (no light I/O for most)
+# --------------------------------------------------------------------------- #
+def cmd_detect(cfg, rest):
+    name_arg = None
+    if rest and rest[0] in ("--name", "-n"):
+        if len(rest) < 2:
+            die("--name needs a value")
+        name_arg = rest[1]
+
+    print("Scanning for Elgato lights...")
+    found = discover()
+    if not found:
+        die("no lights found. Check power and network, then try again.")
+
+    interactive = sys.stdin.isatty()
+    for i, dev in enumerate(found):
+        existing = next((n for n, d in cfg["devices"].items()
+                         if d.get("service_name") == dev["service_name"]), None)
+        if existing:
+            cfg["devices"][existing].update(host=dev["host"], port=dev["port"])
+            print(f"Updated '{existing}'  ->  {dev['host']}:{dev['port']}")
+            chosen = existing
+        else:
+            suggested = (name_arg if (name_arg and len(found) == 1)
+                         else ("keylight" if not cfg["devices"] and i == 0
+                               else _slug(dev["service_name"])))
+            chosen = suggested
+            if interactive and not name_arg:
+                entered = input(f"Found '{dev['service_name']}' at "
+                                f"{dev['host']}:{dev['port']}. Name it [{suggested}]: ").strip()
+                chosen = entered or suggested
+            cfg["devices"][chosen] = dev
+            print(f"Saved '{chosen}'  ->  {dev['host']}:{dev['port']}")
+        if not cfg["default_devices"]:
+            cfg["default_devices"] = [chosen]
+    save_config(cfg)
+    print(f"\nDefault device(s): {', '.join(cfg['default_devices']) or '(none)'}")
+
+
+def cmd_devices(cfg, rest):
+    devices = ordered_devices(cfg)
+    if not devices:
+        print("No known devices. Run: keylight detect")
+        return
+    defaults = set(cfg.get("default_devices", []))
+    for i, (name, d) in enumerate(devices, 1):
+        star = " *" if name in defaults else "  "
+        print(f"{i}.{star} {name}  {d['host']}:{d['port']}  ({d.get('service_name', '?')})")
+    print("\n* = default")
+
+
+def cmd_remove(cfg, rest):
+    if not rest:
+        die("usage: keylight remove <name|#> ...")
+    names = []
+    for sel in _split_selectors(rest):
+        names.append(resolve_selector(cfg, sel))
+    for name in dict.fromkeys(names):
+        cfg["devices"].pop(name, None)
+        if name in cfg["default_devices"]:
+            cfg["default_devices"].remove(name)
+        print(f"Removed '{name}'.")
+    save_config(cfg)
+
+
+def cmd_default(cfg, rest):
+    if not rest:
+        print(f"Default device(s): {', '.join(cfg['default_devices']) or '(none)'}")
+        return
+    names = [resolve_selector(cfg, sel) for sel in _split_selectors(rest)]
+    cfg["default_devices"] = list(dict.fromkeys(names))
+    save_config(cfg)
+    print(f"Default device(s): {', '.join(cfg['default_devices'])}")
+
+
+def _split_selectors(tokens):
+    out = []
+    for tok in tokens:
+        out.extend(s for s in tok.split(",") if s)
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Entry point
+# --------------------------------------------------------------------------- #
+def extract_device_selectors(argv):
+    """Pull -d/--device <sel> out of argv from anywhere; return (selectors, clean_argv)."""
+    selectors, clean, i = [], [], 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok in ("-d", "--device"):
+            if i + 1 >= len(argv):
+                die("--device needs a value (name or list number)")
+            selectors.extend(_split_selectors([argv[i + 1]]))
+            i += 2
+        elif tok.startswith("-d=") or tok.startswith("--device="):
+            selectors.extend(_split_selectors([tok.split("=", 1)[1]]))
+            i += 1
+        else:
+            clean.append(tok)
+            i += 1
+    return selectors, clean
+
+
+def main():
+    argv = sys.argv[1:]
+    selectors, argv = extract_device_selectors(argv)
+
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return
+
+    command, rest = argv[0], argv[1:]
+    cfg = load_config()
+
+    # Device-management commands.
+    mgmt = {"detect": cmd_detect, "devices": cmd_devices, "list": cmd_devices,
+            "remove": cmd_remove, "delete": cmd_remove, "default": cmd_default}
+    if command in mgmt:
+        mgmt[command](cfg, rest)
+        return
+
+    if command not in LIGHT_COMMANDS:
+        die(f"unknown command '{command}'. Try: keylight --help")
+
+    targets = select_targets(cfg, selectors)
+    if command in SINGLE_TARGET and len(targets) > 1:
+        die(f"`{command}` acts on one device; narrow it with -d <name|#>.")
+
+    if command == "preset":
+        cmd_preset(cfg, targets, rest)
+        return
+
+    parsed = parse_light_args(command, rest)
+    handler = LIGHT_COMMANDS[command]
+    errors = 0
+    for name, dev in targets:
+        try:
+            handler(cfg, name, dev, parsed)
+        except urllib.error.URLError as e:
+            errors += 1
+            print(f"keylight: [{name}] could not reach {dev['host']}:{dev['port']} "
+                  f"({e}). Try `keylight detect`.", file=sys.stderr)
+    save_config(cfg)
+    if errors:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
