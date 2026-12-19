@@ -544,8 +544,16 @@ def cmd_preset(cfg, targets, rest):
         if len(rest) < 2:
             die("usage: keylight preset -store <name>")
         pname = rest[1]
-        name, dev = targets[0]  # snapshot from the first selected device
-        light = get_light(dev)
+        # Snapshot the first selected light that answers.
+        for name, dev in targets:
+            try:
+                light = get_light(dev)
+                break
+            except urllib.error.URLError as e:
+                print(f"keylight: [{name}] could not reach {dev['host']}:{dev['port']} ({e}).",
+                      file=sys.stderr)
+        else:
+            die("no lights reachable; preset not stored.")
         presets[pname] = {
             "on": light.get("on", 1),
             "brightness": light.get("brightness", 20),
@@ -575,13 +583,22 @@ def cmd_preset(cfg, targets, rest):
     if pname not in presets:
         die(f"unknown preset '{pname}'. Known: {', '.join(presets) or '(none)'}")
     p = presets[pname]
+    errors = 0
     for name, dev in targets:
-        light = get_light(dev)
-        light.update(p)
-        put_light(dev, light)
+        try:
+            light = get_light(dev)
+            light.update(p)
+            put_light(dev, light)
+        except urllib.error.URLError as e:
+            errors += 1
+            print(f"keylight: [{name}] could not reach {dev['host']}:{dev['port']} ({e}).",
+                  file=sys.stderr)
+            continue
         record_last_settings(cfg, name, light)
         print(f"[{name}] applied preset '{pname}'. ({describe(light)})")
     save_config(cfg)
+    if errors:
+        sys.exit(1)
 
 
 # --------------------------------------------------------------------------- #
