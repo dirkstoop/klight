@@ -73,6 +73,7 @@ Act on the selected / default device(s).
 | `klight detect` | Scan the LAN and remember lights (see default-selection rules below). `--name NAME` to name a single found light. |
 | `klight devices` | List known devices, numbered; `*` marks a default. |
 | `klight remove <name\|#>...` | Forget device(s). |
+| `klight rename <name\|#> <new>` | Rename a device in klight's list. Scenes and defaults follow the new name. (`klight name` renames the light itself.) |
 | `klight default <name\|#>...` | Set the default device(s). |
 
 **`detect` picks the default automatically:**
@@ -106,6 +107,7 @@ klight off                      # turns off both
 | `l` or `ls` | `devices` (list) |
 | `cp` | `copy` |
 | `rm` | `remove` |
+| `mv` | `rename` |
 
 For example `klight b 0.3`, `klight c 4000`, `klight l`.
 

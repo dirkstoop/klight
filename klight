@@ -31,12 +31,13 @@ DEVICE MANAGEMENT:
     klight detect                 Scan the LAN and remember lights (--name NAME)
     klight devices                List known devices (numbered; * = a default)
     klight remove <name|#>...     Forget device(s)
+    klight rename <name|#> <new>  Rename a device in this list (not the light)
     klight default <name|#>...    Set the default device(s); on/off/etc. fan out to all
 
 SHORT ALIASES:
     b brightness   c cct   p preset   s status   i info
     f identify (flash)   n name   l devices (list)
-    ls devices   cp copy   rm remove
+    ls devices   cp copy   rm remove   mv rename
     e.g. `klight b 0.3`, `klight c 4000`, `klight l`
 
 DEVICE SELECTION (works on any light command, anywhere on the line):
@@ -492,6 +493,7 @@ COMMAND_ALIASES = {
     "ls": "devices",
     "cp": "copy",
     "rm": "remove",
+    "mv": "rename",
 }
 
 
@@ -893,6 +895,28 @@ def cmd_remove(cfg, rest):
     save_config(cfg)
 
 
+def cmd_rename(cfg, rest):
+    """Rename a device in klight's list (not the light itself; see `name`)."""
+    if len(rest) != 2:
+        die("usage: klight rename <name|#> <new-name>")
+    old, new = resolve_selector(cfg, rest[0]), rest[1]
+    if new == old:
+        return
+    if new in cfg["devices"]:
+        die(f"there's already a device called '{new}'.")
+    if new.isdigit() or "," in new or new.startswith("-"):
+        die(f"'{new}' can't be a device name: it would clash with -d selection.")
+    # Rebuild in place so the device keeps its list number.
+    cfg["devices"] = {(new if n == old else n): d for n, d in cfg["devices"].items()}
+    cfg["default_devices"] = [new if n == old else n for n in cfg["default_devices"]]
+    for sc in cfg["scenes"].values():
+        for e in sc["lights"]:
+            if e["device"] == old:
+                e["device"] = new
+    save_config(cfg)
+    print(f"Renamed '{old}' to '{new}'.")
+
+
 def cmd_default(cfg, rest):
     if not rest:
         print(f"Default device(s): {', '.join(cfg['default_devices']) or '(none)'}")
@@ -956,7 +980,8 @@ def main():
 
     # Device-management commands.
     mgmt = {"detect": cmd_detect, "devices": cmd_devices, "list": cmd_devices,
-            "remove": cmd_remove, "delete": cmd_remove, "default": cmd_default}
+            "remove": cmd_remove, "delete": cmd_remove, "default": cmd_default,
+            "rename": cmd_rename}
     if command in mgmt:
         mgmt[command](cfg, rest)
         return
