@@ -13,7 +13,14 @@ chmod +x keylight
 ln -s "$PWD/keylight" /usr/local/bin/keylight
 ```
 
-Requires macOS and Python 3 (both already on your Mac).
+### Requirements
+
+- **macOS 10.15 Catalina or later.** keylight uses macOS's built-in `dns-sd`
+  (Bonjour) to find lights.
+- **Python 3.7 or later.** macOS doesn't include Python itself: the first time
+  you run `python3`, macOS offers to install Apple's Command Line Tools, which
+  include it. On older Macs, install Python 3.7+ from
+  [python.org](https://www.python.org/downloads/) or Homebrew instead.
 
 ## First run
 
