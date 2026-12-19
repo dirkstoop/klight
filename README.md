@@ -32,7 +32,7 @@ Power the light on (it only appears on the network when it has power), then:
 klight detect
 ```
 
-This scans for lights, saves the first one as `keylight` (and as the default
+This scans for lights, saves the first one as `klight` (and as the default
 device), and stores everything in `~/.config/klight/config.json`. Running
 `klight on` before any device is known will auto-detect and save one for you.
 If you used klight back when it was called `keylight`, your old

@@ -305,7 +305,7 @@ def describe(light):
 
 
 def _slug(service_name):
-    return re.sub(r"[^a-zA-Z0-9]+", "-", service_name).strip("-").lower() or "keylight"
+    return re.sub(r"[^a-zA-Z0-9]+", "-", service_name).strip("-").lower() or "klight"
 
 
 def resolve_selector(cfg, sel):
@@ -328,11 +328,11 @@ def select_targets(cfg, selectors):
         found = discover()
         if not found:
             die("no Key Light found. Make sure it's powered and on this network.")
-        cfg["devices"]["keylight"] = found[0]
-        cfg["default_devices"] = ["keylight"]
+        cfg["devices"]["klight"] = found[0]
+        cfg["default_devices"] = ["klight"]
         save_config(cfg)
-        print(f"Found and saved 'keylight' ({found[0]['service_name']}).")
-        return [("keylight", cfg["devices"]["keylight"])]
+        print(f"Found and saved 'klight' ({found[0]['service_name']}).")
+        return [("klight", cfg["devices"]["klight"])]
 
     if selectors:
         names, seen = [], set()
@@ -905,7 +905,7 @@ def cmd_detect(cfg, rest):
             chosen = existing
         else:
             suggested = (name_arg if (name_arg and len(found) == 1)
-                         else ("keylight" if not cfg["devices"] and i == 0
+                         else ("klight" if not cfg["devices"] and i == 0
                                else _slug(dev["service_name"])))
             chosen = suggested
             if interactive and not name_arg:
