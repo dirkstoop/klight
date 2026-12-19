@@ -103,7 +103,9 @@ klight off                      # turns off both
 | `i` | `info` |
 | `f` | `identify` (flash) |
 | `n` | `name` |
-| `l` | `devices` (list) |
+| `l` or `ls` | `devices` (list) |
+| `cp` | `copy` |
+| `rm` | `remove` |
 
 For example `klight b 0.3`, `klight c 4000`, `klight l`.
 

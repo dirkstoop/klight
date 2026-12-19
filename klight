@@ -36,6 +36,7 @@ DEVICE MANAGEMENT:
 SHORT ALIASES:
     b brightness   c cct   p preset   s status   i info
     f identify (flash)   n name   l devices (list)
+    ls devices   cp copy   rm remove
     e.g. `klight b 0.3`, `klight c 4000`, `klight l`
 
 DEVICE SELECTION (works on any light command, anywhere on the line):
@@ -487,6 +488,10 @@ COMMAND_ALIASES = {
     "f": "identify",   # flash
     "n": "name",
     "l": "devices",    # list
+    # Unix conventions
+    "ls": "devices",
+    "cp": "copy",
+    "rm": "remove",
 }
 
 
