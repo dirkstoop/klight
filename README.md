@@ -40,6 +40,7 @@ Act on the selected / default device(s).
 | `keylight 0.15 3500` | Set brightness and color temperature together, in one call. |
 | `keylight preset studio` | Apply a stored preset. Alias: `keylight p studio`. |
 | `keylight preset -store studio` | Save the light's **current actual state** as a preset. Alias: `keylight p --s studio`. |
+| `keylight preset -delete studio` | Delete one or more presets. Alias: `keylight p --d studio`. |
 | `keylight preset` | List presets. Alias: `keylight p`. |
 | `keylight status` | Show on/brightness/cct. |
 | `keylight info` | Model, firmware, serial, IP, and supported CCT range. |

@@ -12,6 +12,7 @@ LIGHT COMMANDS (act on the selected / default device(s)):
     keylight 0.15 3500              Set brightness and color temperature together
     keylight preset studio          Apply a stored preset           (alias: p studio)
     keylight preset -store studio   Store CURRENT state as a preset (alias: p --s studio)
+    keylight preset -delete studio  Delete preset(s)                (alias: p --d studio)
     keylight preset                 List presets                    (alias: p)
     keylight status                 Show current on/brightness/cct state
     keylight info                   Firmware, serial, IP, model, supported CCT range
@@ -546,6 +547,21 @@ def cmd_preset(cfg, targets, rest):
         }
         save_config(cfg)
         print(f"Stored preset '{pname}' from [{name}]'s current state. ({describe(light)})")
+        return
+
+    # delete (no `-d`: that's the global device selector)
+    if rest[0] in ("-delete", "--delete", "--d"):
+        names = list(dict.fromkeys(rest[1:]))
+        if not names:
+            die("usage: keylight preset -delete <name> ...")
+        missing = [n for n in names if n not in presets]
+        if missing:
+            die(f"unknown preset(s): {', '.join(missing)}. "
+                f"Known: {', '.join(presets) or '(none)'}")
+        for n in names:
+            del presets[n]
+            print(f"Deleted preset '{n}'.")
+        save_config(cfg)
         return
 
     # apply to all targets
