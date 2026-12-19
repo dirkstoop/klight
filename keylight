@@ -14,6 +14,11 @@ LIGHT COMMANDS (act on the selected / default device(s)):
     keylight preset -store studio   Store CURRENT state as a preset (alias: p --s studio)
     keylight preset -delete studio  Delete preset(s)                (alias: p --d studio)
     keylight preset                 List presets                    (alias: p)
+    keylight scene interview        Apply a scene (one setting per light)
+    keylight scene -store interview Store every light's CURRENT state as a scene (or --s)
+    keylight scene -delete interview Delete scene(s) (or --d)
+    keylight scene                  List scenes
+    keylight copy key fill          Give 'fill' the look of 'key' (names or list numbers)
     keylight status                 Show current on/brightness/cct state
     keylight info                   Firmware, serial, IP, model, supported CCT range
     keylight identify               Flash the light to locate it
@@ -76,6 +81,7 @@ def load_config():
         cfg = {}
     cfg.setdefault("devices", {})
     cfg.setdefault("presets", {})
+    cfg.setdefault("scenes", {})
     # Migrate a single default_device (older config) to the list form.
     if "default_devices" not in cfg:
         d = cfg.pop("default_device", None)
@@ -579,6 +585,187 @@ def cmd_preset(cfg, targets, rest):
 
 
 # --------------------------------------------------------------------------- #
+# scene (like preset, but one setting per light)
+# --------------------------------------------------------------------------- #
+def plan_scene(entries, targets):
+    """Map a scene's stored lights onto the lights available now.
+
+    Returns (plan, skipped). `plan` is [(name, dev, entry, how)] in target
+    order, where `how` is:
+      "exact"      the light this entry was stored from (by name, then by
+                   network service name, so a renamed device still matches)
+      "substitute" an unrecognised light standing in for a missing one
+                   (unmatched lights and unused entries paired in order)
+      "copy"       an extra light once every entry is used; extras copy
+                   entries round-robin in scene order
+    `skipped` lists entries whose light is missing with nothing to stand in.
+    """
+    assigned, used = {}, set()
+    for key in ("device", "service_name"):
+        for ti, (name, dev) in enumerate(targets):
+            if ti in assigned:
+                continue
+            ident = name if key == "device" else dev.get("service_name")
+            for ei, e in enumerate(entries):
+                if ei not in used and ident and e.get(key) == ident:
+                    assigned[ti] = (ei, "exact")
+                    used.add(ei)
+                    break
+
+    free = [ei for ei in range(len(entries)) if ei not in used]
+    unmatched = [ti for ti in range(len(targets)) if ti not in assigned]
+    for ti, ei in zip(unmatched, free):
+        assigned[ti] = (ei, "substitute")
+        used.add(ei)
+    extras = [ti for ti in unmatched if ti not in assigned]
+    for k, ti in enumerate(extras):
+        assigned[ti] = (k % len(entries), "copy")
+
+    plan = [(targets[ti][0], targets[ti][1], entries[assigned[ti][0]], assigned[ti][1])
+            for ti in range(len(targets))]
+    skipped = [entries[ei] for ei in range(len(entries)) if ei not in used]
+    return plan, skipped
+
+
+def cmd_scene(cfg, selectors, rest):
+    scenes = cfg["scenes"]
+
+    def targets():
+        # Scenes cover all known lights unless -d narrows them.
+        if selectors or not cfg["devices"]:
+            return select_targets(cfg, selectors)
+        return ordered_devices(cfg)
+
+    if not rest:  # list
+        if not scenes:
+            print("No scenes. Store one with: keylight scene -store <name>")
+            return
+        print("Scenes:")
+        for sname, sc in scenes.items():
+            print(f"  {sname}:")
+            for e in sc["lights"]:
+                print(f"    {e['device']}: {describe(e)}")
+        return
+
+    if rest[0] in ("-store", "--store", "--s", "-s"):
+        if len(rest) < 2:
+            die("usage: keylight scene -store <name>")
+        sname, entries = rest[1], []
+        for name, dev in targets():
+            try:
+                light = get_light(dev)
+            except urllib.error.URLError:
+                print(f"keylight: [{name}] unreachable — left out of the scene.",
+                      file=sys.stderr)
+                continue
+            entries.append({
+                "device": name,
+                "service_name": dev.get("service_name"),
+                "on": light.get("on", 1),
+                "brightness": light.get("brightness", 20),
+                "temperature": light.get("temperature", 213),
+            })
+            print(f"  [{name}] {describe(light)}")
+        if not entries:
+            die("no lights reachable; scene not stored.")
+        scenes[sname] = {"lights": entries}
+        save_config(cfg)
+        print(f"Stored scene '{sname}' ({len(entries)} light(s)).")
+        return
+
+    if rest[0] in ("-delete", "--delete", "--d"):
+        names = list(dict.fromkeys(rest[1:]))
+        if not names:
+            die("usage: keylight scene -delete <name> ...")
+        missing = [n for n in names if n not in scenes]
+        if missing:
+            die(f"unknown scene(s): {', '.join(missing)}. "
+                f"Known: {', '.join(scenes) or '(none)'}")
+        for n in names:
+            del scenes[n]
+            print(f"Deleted scene '{n}'.")
+        save_config(cfg)
+        return
+
+    # apply
+    sname = rest[0]
+    if sname not in scenes:
+        die(f"unknown scene '{sname}'. Known: {', '.join(scenes) or '(none)'}")
+    entries = scenes[sname]["lights"]
+
+    # Lights that are off the network count as missing, so their stored
+    # setting can go to a light that is here.
+    available = []
+    for name, dev in targets():
+        if is_reachable(dev):
+            available.append((name, dev))
+        else:
+            print(f"[{name}] unreachable — skipped.")
+    if not available:
+        die("no lights reachable.")
+
+    plan, skipped = plan_scene(entries, available)
+    errors = 0
+    for name, dev, e, how in plan:
+        try:
+            light = get_light(dev)
+            light.update(on=e["on"], brightness=e["brightness"], temperature=e["temperature"])
+            put_light(dev, light)
+        except urllib.error.URLError as err:
+            errors += 1
+            print(f"keylight: [{name}] could not reach {dev['host']}:{dev['port']} ({err}).",
+                  file=sys.stderr)
+            continue
+        record_last_settings(cfg, name, light)
+        note = {"exact": "",
+                "substitute": f"  (standing in for missing '{e['device']}')",
+                "copy": f"  (extra light; copying '{e['device']}')"}[how]
+        print(f"[{name}] {describe(light)}{note}")
+    for e in skipped:
+        print(f"'{e['device']}' is not available — its setting was skipped.")
+    save_config(cfg)
+    if errors:
+        sys.exit(1)
+
+
+def cmd_copy(cfg, rest):
+    """keylight copy <source> <target>... : give target(s) the source's look."""
+    sels = _split_selectors(rest)
+    if len(sels) < 2:
+        die("usage: keylight copy <source> <target> ...   (names or list numbers)")
+    src = resolve_selector(cfg, sels[0])
+    tgts = [t for t in dict.fromkeys(resolve_selector(cfg, s) for s in sels[1:]) if t != src]
+    if not tgts:
+        die("target is the same light as the source.")
+
+    sdev = cfg["devices"][src]
+    try:
+        look = get_light(sdev)
+    except urllib.error.URLError as e:
+        die(f"[{src}] could not reach {sdev['host']}:{sdev['port']} ({e}).")
+    record_last_settings(cfg, src, look)
+
+    errors = 0
+    for name in tgts:
+        dev = cfg["devices"][name]
+        try:
+            light = get_light(dev)
+            light.update(on=look["on"], brightness=look["brightness"],
+                         temperature=look["temperature"])
+            put_light(dev, light)
+        except urllib.error.URLError as e:
+            errors += 1
+            print(f"keylight: [{name}] could not reach {dev['host']}:{dev['port']} ({e}).",
+                  file=sys.stderr)
+            continue
+        record_last_settings(cfg, name, light)
+        print(f"[{name}] {describe(light)}  (copied from '{src}')")
+    save_config(cfg)
+    if errors:
+        sys.exit(1)
+
+
+# --------------------------------------------------------------------------- #
 # Device-management commands (no light I/O for most)
 # --------------------------------------------------------------------------- #
 def cmd_detect(cfg, rest):
@@ -729,6 +916,13 @@ def main():
             "remove": cmd_remove, "delete": cmd_remove, "default": cmd_default}
     if command in mgmt:
         mgmt[command](cfg, rest)
+        return
+
+    if command == "scene":
+        cmd_scene(cfg, selectors, rest)
+        return
+    if command == "copy":
+        cmd_copy(cfg, rest)
         return
 
     if command not in LIGHT_COMMANDS:

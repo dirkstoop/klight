@@ -42,6 +42,11 @@ Act on the selected / default device(s).
 | `keylight preset -store studio` | Save the light's **current actual state** as a preset. Alias: `keylight p --s studio`. |
 | `keylight preset -delete studio` | Delete one or more presets. Alias: `keylight p --d studio`. |
 | `keylight preset` | List presets. Alias: `keylight p`. |
+| `keylight scene interview` | Apply a scene: each light gets its own stored setting. |
+| `keylight scene -store interview` | Store every light's **current actual state** as a scene. Alias: `--s`. |
+| `keylight scene -delete interview` | Delete one or more scenes. Alias: `--d`. |
+| `keylight scene` | List scenes. |
+| `keylight copy key fill` | Give one or more lights the current look of another (names or list numbers). |
 | `keylight status` | Show on/brightness/cct. |
 | `keylight info` | Model, firmware, serial, IP, and supported CCT range. |
 | `keylight identify` | Flash the light so you can spot it. |
@@ -89,6 +94,25 @@ keylight cct 5000 -d=2
 ```
 
 If `-d` is omitted, the default device(s) are used.
+
+## Presets vs. scenes
+
+A **preset** is one look (on/off, brightness, CCT) that gets applied to every
+selected light. A **scene** stores a separate look for each light.
+
+Scenes cover all known lights (or just the `-d` ones). When you apply a scene,
+the lights you have now rarely match the lights it was stored from exactly, so
+it maps them in this order:
+
+1. **Same light:** each light gets its own stored setting. Lights are matched by
+   name, or by network name if you renamed one in the CLI.
+2. **Stand-ins:** a light the scene doesn't know takes the setting of a stored
+   light that's missing. Unplugged lights count as missing. Pairs are made in
+   list order.
+3. **Missing, no stand-in:** that stored setting is skipped, and the CLI says so.
+4. **Extra lights:** once every stored setting is used, extra lights copy them
+   in scene order, wrapping around (1st extra gets the 1st light's setting, 2nd
+   gets the 2nd, …).
 
 ## Behaviour notes
 
