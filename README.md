@@ -138,3 +138,11 @@ power-on brightness/temperature, `2` = restore the last used state.
 
 No remote-button pairing and no firmware updates — this tool is just for
 controlling the light and its settings.
+
+## License & support
+
+keylight is free: it's released into the public domain (see [LICENSE](LICENSE)),
+so you can use, copy and change it however you like.
+
+If it's useful to you, you can
+[buy me a coffee or a beer](https://buymeacoffee.com/dirkstoop) ☕🍺
