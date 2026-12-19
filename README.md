@@ -38,9 +38,9 @@ Act on the selected / default device(s).
 | `keylight brightness 0.4` | Set brightness, `0.0`–`1.0`. Alias: `keylight bri 0.4`. |
 | `keylight cct 4500` | Set color temperature in Kelvin; out-of-range clips to the nearest supported (2900K–7000K). |
 | `keylight 0.15 3500` | Set brightness and color temperature together, in one call. |
-| `keylight preset studio` | Apply a stored preset. |
-| `keylight preset -store studio` | Save the light's **current actual state** as a preset. |
-| `keylight preset` | List presets. |
+| `keylight preset studio` | Apply a stored preset. Alias: `keylight p studio`. |
+| `keylight preset -store studio` | Save the light's **current actual state** as a preset. Alias: `keylight p --s studio`. |
+| `keylight preset` | List presets. Alias: `keylight p`. |
 | `keylight status` | Show on/brightness/cct. |
 | `keylight info` | Model, firmware, serial, IP, and supported CCT range. |
 | `keylight identify` | Flash the light so you can spot it. |

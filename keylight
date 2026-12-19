@@ -10,9 +10,9 @@ LIGHT COMMANDS (act on the selected / default device(s)):
     keylight brightness 0.4         Set brightness, 0.0 - 1.0  (alias: bri)
     keylight cct 4500               Set color temperature in Kelvin (clipped to range)
     keylight 0.15 3500              Set brightness and color temperature together
-    keylight preset studio          Apply a stored preset
-    keylight preset -store studio   Store the light's CURRENT state as a preset
-    keylight preset                 List presets
+    keylight preset studio          Apply a stored preset           (alias: p studio)
+    keylight preset -store studio   Store CURRENT state as a preset (alias: p --s studio)
+    keylight preset                 List presets                    (alias: p)
     keylight status                 Show current on/brightness/cct state
     keylight info                   Firmware, serial, IP, model, supported CCT range
     keylight identify               Flash the light to locate it
@@ -459,7 +459,7 @@ LIGHT_COMMANDS = {
 }
 
 # Short aliases for commands (resolved to their canonical name before dispatch).
-COMMAND_ALIASES = {"bri": "brightness"}
+COMMAND_ALIASES = {"bri": "brightness", "p": "preset"}
 
 
 # --------------------------------------------------------------------------- #
@@ -533,7 +533,7 @@ def cmd_preset(cfg, targets, rest):
                   f"{', on' if p.get('on') == 1 else ''}")
         return
 
-    if rest[0] in ("-store", "--store"):  # store from current state
+    if rest[0] in ("-store", "--store", "--s", "-s"):  # store from current state
         if len(rest) < 2:
             die("usage: keylight preset -store <name>")
         pname = rest[1]
