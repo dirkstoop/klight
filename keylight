@@ -37,6 +37,7 @@ DEVICE SELECTION (works on any light command, anywhere on the line):
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -144,7 +145,11 @@ def discover(duration=2.5):
     for service_name in found:
         host, port = _resolve(service_name)
         if host:
-            devices.append({"service_name": service_name, "host": host, "port": port})
+            dev = {"service_name": service_name, "host": host, "port": port}
+            ip = _resolve_ip(dev)
+            if ip:
+                dev["ip"] = ip
+            devices.append(dev)
     return devices
 
 
@@ -159,52 +164,80 @@ def _resolve(service_name, duration=2.0):
 # --------------------------------------------------------------------------- #
 # REST API
 # --------------------------------------------------------------------------- #
-def _base(dev):
-    return f"http://{dev['host']}:{dev['port']}/elgato"
+def _resolve_ip(dev):
+    """Resolve a device's .local hostname to an IPv4 address (via mDNS), or None."""
+    try:
+        infos = socket.getaddrinfo(
+            dev["host"], dev["port"], socket.AF_INET, socket.SOCK_STREAM
+        )
+    except OSError:
+        return None
+    return infos[0][4][0] if infos else None
 
 
-def _get(url):
-    with urllib.request.urlopen(url, timeout=HTTP_TIMEOUT) as r:
-        return json.load(r)
+def is_reachable(dev, timeout=0.6):
+    """Quick TCP probe of a device (prefers the cached IP to avoid an mDNS wait)."""
+    addr = dev.get("ip") or dev["host"]
+    try:
+        with socket.create_connection((addr, dev["port"]), timeout=timeout):
+            return True
+    except OSError:
+        return False
 
 
-def _send(url, obj, method):
-    body = json.dumps(obj).encode()
-    req = urllib.request.Request(
-        url, data=body, method=method,
-        headers={"Content-Type": "application/json"},
-    )
+def _http(host, port, path, obj, method):
+    url = f"http://{host}:{port}/elgato{path}"
+    data = json.dumps(obj).encode() if obj is not None else None
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
     with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
         raw = r.read()
     return json.loads(raw) if raw else {}
 
 
+def _request(dev, path, obj=None, method="GET"):
+    """Call the light. Prefer a cached IP (fast — no per-call mDNS lookup) and
+    fall back to the .local hostname (re-caching the IP) if the IP is stale."""
+    port = dev["port"]
+    ip = dev.get("ip")
+    if ip:
+        try:
+            return _http(ip, port, path, obj, method)
+        except urllib.error.URLError:
+            pass  # cached IP may be stale (DHCP changed it) — try the hostname
+    result = _http(dev["host"], port, path, obj, method)
+    new_ip = _resolve_ip(dev)
+    if new_ip:
+        dev["ip"] = new_ip  # mutated in cfg; persisted by the caller's save_config
+    return result
+
+
 def get_light(dev):
-    return _get(_base(dev) + "/lights")["lights"][0]
+    return _request(dev, "/lights")["lights"][0]
 
 
 def put_light(dev, light):
-    return _send(_base(dev) + "/lights", {"numberOfLights": 1, "lights": [light]}, "PUT")
+    return _request(dev, "/lights", {"numberOfLights": 1, "lights": [light]}, "PUT")
 
 
 def get_info(dev):
-    return _get(_base(dev) + "/accessory-info")
+    return _request(dev, "/accessory-info")
 
 
 def set_name(dev, name):
-    return _send(_base(dev) + "/accessory-info", {"displayName": name}, "PUT")
+    return _request(dev, "/accessory-info", {"displayName": name}, "PUT")
 
 
 def get_settings(dev):
-    return _get(_base(dev) + "/lights/settings")
+    return _request(dev, "/lights/settings")
 
 
 def put_settings(dev, settings):
-    return _send(_base(dev) + "/lights/settings", settings, "PUT")
+    return _request(dev, "/lights/settings", settings, "PUT")
 
 
 def identify(dev):
-    return _send(_base(dev) + "/identify", {}, "POST")
+    return _request(dev, "/identify", {}, "POST")
 
 
 # --------------------------------------------------------------------------- #
@@ -520,12 +553,17 @@ def cmd_detect(cfg, rest):
     if not found:
         die("no lights found. Check power and network, then try again.")
 
+    had_defaults = [n for n in cfg["default_devices"] if n in cfg["devices"]]
     interactive = sys.stdin.isatty()
+    detected = []  # names seen in this scan, in order
     for i, dev in enumerate(found):
         existing = next((n for n, d in cfg["devices"].items()
                          if d.get("service_name") == dev["service_name"]), None)
         if existing:
-            cfg["devices"][existing].update(host=dev["host"], port=dev["port"])
+            upd = {"host": dev["host"], "port": dev["port"]}
+            if dev.get("ip"):
+                upd["ip"] = dev["ip"]
+            cfg["devices"][existing].update(upd)
             print(f"Updated '{existing}'  ->  {dev['host']}:{dev['port']}")
             chosen = existing
         else:
@@ -539,10 +577,24 @@ def cmd_detect(cfg, rest):
                 chosen = entered or suggested
             cfg["devices"][chosen] = dev
             print(f"Saved '{chosen}'  ->  {dev['host']}:{dev['port']}")
-        if not cfg["default_devices"]:
-            cfg["default_devices"] = [chosen]
+        if chosen not in detected:
+            detected.append(chosen)
+
+    # Default selection:
+    #   - No prior default -> the detected device(s) become the default.
+    #   - Prior default still reachable -> keep it.
+    #   - Prior default unreachable -> promote the detected device(s) collectively.
+    if not had_defaults:
+        cfg["default_devices"] = detected
+    elif any(is_reachable(cfg["devices"][n]) for n in had_defaults):
+        kept = [n for n in had_defaults]
+        print(f"\nKept existing default(s) — still reachable: {', '.join(kept)}")
+    else:
+        cfg["default_devices"] = detected
+        print("\nPrevious default(s) unreachable — promoting newly detected device(s).")
+
     save_config(cfg)
-    print(f"\nDefault device(s): {', '.join(cfg['default_devices']) or '(none)'}")
+    print(f"Default device(s): {', '.join(cfg['default_devices']) or '(none)'}")
 
 
 def cmd_devices(cfg, rest):

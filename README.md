@@ -52,10 +52,19 @@ Act on the selected / default device(s).
 
 | Command | What it does |
 |---|---|
-| `keylight detect` | Scan the LAN and remember lights. `--name NAME` to name a single found light. |
+| `keylight detect` | Scan the LAN and remember lights (see default-selection rules below). `--name NAME` to name a single found light. |
 | `keylight devices` | List known devices, numbered; `*` marks a default. |
 | `keylight remove <name\|#>...` | Forget device(s). |
 | `keylight default <name\|#>...` | Set the default device(s). |
+
+**`detect` picks the default automatically:**
+
+- No default yet → the detected device(s) become the default.
+- A prior default is still reachable (quick TCP probe) → it's kept.
+- The prior default is unreachable → the newly detected device(s) are promoted.
+
+Whenever the detected set becomes the default, **all** detected devices become
+defaults together.
 
 **Multiple defaults** are supported: set several and `on`/`off`/`brightness`/etc.
 fan out to all of them.
