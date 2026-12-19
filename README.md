@@ -48,7 +48,7 @@ Act on the selected / default device(s).
 | `klight off` | Turn off (remembers the current look first, so `on` restores it). |
 | `klight brightness 0.4` | Set brightness, `0.0`–`1.0`. Alias: `klight bri 0.4`. |
 | `klight cct 4500` | Set color temperature in Kelvin; out-of-range clips to the nearest supported (2900K–7000K). |
-| `klight 0.15 3500` | Set brightness and/or color temperature with bare numbers, in any order: numbers up to 1 are brightness, higher numbers are Kelvin. `klight 0.15`, `klight 3500` and `klight 3500 0.15` all work. |
+| `klight 0.15 3500` | Set brightness and/or color temperature with bare numbers, in any order: numbers up to 1 are brightness, numbers from 1500 up are Kelvin. `klight 0.15`, `klight 3500` and `klight 3500 0.15` all work. Numbers between 1 and 1500 are rejected as likely typos and change nothing. |
 | `klight preset studio` | Apply a stored preset. Alias: `klight p studio`. |
 | `klight preset -store studio` | Save the light's **current actual state** as a preset. Alias: `klight p --s studio`. |
 | `klight preset -delete studio` | Delete one or more presets. Alias: `klight p --d studio`. |

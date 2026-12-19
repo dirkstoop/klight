@@ -11,7 +11,8 @@ LIGHT COMMANDS (act on the selected / default device(s)):
     klight cct 4500               Set color temperature in Kelvin (clipped to range)
     klight 0.15 3500              Set brightness and/or color temperature with bare
                                     numbers, in any order: up to 1 is brightness,
-                                    higher is Kelvin (klight 0.15, klight 3500)
+                                    1500 and up is Kelvin (klight 0.15, klight 3500);
+                                    anything in between is rejected
     klight preset studio          Apply a stored preset           (alias: p studio)
     klight preset -store studio   Store CURRENT state as a preset (alias: p --s studio)
     klight preset -delete studio  Delete preset(s)                (alias: p --d studio)
@@ -82,6 +83,9 @@ KELVIN_WARMEST = 2900   # == MIRED_MAX
 KELVIN_COOLEST = 7000   # == MIRED_MIN
 
 # Power-on behavior values written by Elgato Control Center.
+# Bare numbers (`klight 3500`) count as Kelvin only from here up.
+BARE_KELVIN_MIN = 1500
+
 POWERON_FIXED = 1    # use powerOnBrightness / powerOnTemperature
 POWERON_RESTORE = 2  # restore last used state
 
@@ -531,17 +535,22 @@ def parse_light_args(command, rest):
         mired = kelvin_to_mired(asked)
         out.update(asked=asked, mired=mired, clipped=mired_to_kelvin(mired))
     elif command == "set":
-        # Numbers up to 1 are brightness, higher ones are Kelvin; any order.
-        usage = ("usage: klight [<brightness 0.0-1.0>] [<kelvin>]   "
+        # Numbers up to 1 are brightness, 1500 and up are Kelvin; any order.
+        # Anything in between is most likely a typo, so it does nothing.
+        usage = ("usage: klight [<brightness 0.0-1.0>] [<kelvin 1500+>]   "
                  "e.g. klight 0.15 3500, klight 0.15, klight 3500")
         if not 1 <= len(rest) <= 2:
             die(usage)
         kinds = {}
         for tok in rest:
             try:
-                kind = "brightness" if float(tok) <= 1 else "cct"
+                val = float(tok)
             except ValueError:
                 die(f"'{tok}' isn't a number. {usage}")
+            if 1 < val < BARE_KELVIN_MIN:
+                die(f"'{tok}' is out of range: use 0-1 for brightness "
+                    f"or {BARE_KELVIN_MIN}+ for Kelvin.")
+            kind = "brightness" if val <= 1 else "cct"
             if kind in kinds:
                 die(f"got two {'brightness values' if kind == 'brightness' else 'color temperatures'} "
                     f"({kinds[kind]} and {tok}). Numbers up to 1 are brightness, higher are Kelvin.")
