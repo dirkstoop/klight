@@ -549,7 +549,8 @@ def parse_light_args(command, rest):
                 die(f"'{tok}' isn't a number. {usage}")
             if 1 < val < BARE_KELVIN_MIN:
                 die(f"'{tok}' is out of range: use 0-1 for brightness "
-                    f"or {BARE_KELVIN_MIN}+ for Kelvin.")
+                    f"or {BARE_KELVIN_MIN}+ for Kelvin. "
+                    f"Use `klight bri {tok}` if you really really mean it.")
             kind = "brightness" if val <= 1 else "cct"
             if kind in kinds:
                 die(f"got two {'brightness values' if kind == 'brightness' else 'color temperatures'} "
