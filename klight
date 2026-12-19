@@ -1,43 +1,43 @@
 #!/usr/bin/env python3
-"""keylight — a tiny CLI to control Elgato Key Lights (incl. the older Mk2).
+"""klight — a tiny CLI to control Elgato Key Lights (incl. the older Mk2).
 
 Talks to each light's local REST API (http://<host>:9123/elgato/...) and uses
 macOS's built-in `dns-sd` (Bonjour/mDNS) to discover lights. No third-party deps.
 
 LIGHT COMMANDS (act on the selected / default device(s)):
-    keylight on                     Turn on to last-known settings (no-op if already on)
-    keylight off                    Turn off (remembers current look first)
-    keylight brightness 0.4         Set brightness, 0.0 - 1.0  (alias: bri)
-    keylight cct 4500               Set color temperature in Kelvin (clipped to range)
-    keylight 0.15 3500              Set brightness and color temperature together
-    keylight preset studio          Apply a stored preset           (alias: p studio)
-    keylight preset -store studio   Store CURRENT state as a preset (alias: p --s studio)
-    keylight preset -delete studio  Delete preset(s)                (alias: p --d studio)
-    keylight preset                 List presets                    (alias: p)
-    keylight scene interview        Apply a scene (one setting per light)
-    keylight scene -store interview Store every light's CURRENT state as a scene (or --s)
-    keylight scene -delete interview Delete scene(s) (or --d)
-    keylight scene                  List scenes
-    keylight copy key fill          Give 'fill' the look of 'key' (names or list numbers)
-    keylight status                 Show current on/brightness/cct state
-    keylight info                   Firmware, serial, IP, model, supported CCT range
-    keylight identify               Flash the light to locate it
-    keylight name "Studio Key"      Rename the light (its displayName)
-    keylight poweron                Show power-on behavior
-    keylight poweron restore        On power-up, restore last used state
-    keylight poweron fixed 0.2 4500 On power-up, use a fixed brightness/CCT
+    klight on                     Turn on to last-known settings (no-op if already on)
+    klight off                    Turn off (remembers current look first)
+    klight brightness 0.4         Set brightness, 0.0 - 1.0  (alias: bri)
+    klight cct 4500               Set color temperature in Kelvin (clipped to range)
+    klight 0.15 3500              Set brightness and color temperature together
+    klight preset studio          Apply a stored preset           (alias: p studio)
+    klight preset -store studio   Store CURRENT state as a preset (alias: p --s studio)
+    klight preset -delete studio  Delete preset(s)                (alias: p --d studio)
+    klight preset                 List presets                    (alias: p)
+    klight scene interview        Apply a scene (one setting per light)
+    klight scene -store interview Store every light's CURRENT state as a scene (or --s)
+    klight scene -delete interview Delete scene(s) (or --d)
+    klight scene                  List scenes
+    klight copy key fill          Give 'fill' the look of 'key' (names or list numbers)
+    klight status                 Show current on/brightness/cct state
+    klight info                   Firmware, serial, IP, model, supported CCT range
+    klight identify               Flash the light to locate it
+    klight name "Studio Key"      Rename the light (its displayName)
+    klight poweron                Show power-on behavior
+    klight poweron restore        On power-up, restore last used state
+    klight poweron fixed 0.2 4500 On power-up, use a fixed brightness/CCT
 
 DEVICE MANAGEMENT:
-    keylight detect                 Scan the LAN and remember lights (--name NAME)
-    keylight devices                List known devices (numbered; * = a default)
-    keylight remove <name|#>...     Forget device(s)
-    keylight default <name|#>...    Set the default device(s); on/off/etc. fan out to all
+    klight detect                 Scan the LAN and remember lights (--name NAME)
+    klight devices                List known devices (numbered; * = a default)
+    klight remove <name|#>...     Forget device(s)
+    klight default <name|#>...    Set the default device(s); on/off/etc. fan out to all
 
 DEVICE SELECTION (works on any light command, anywhere on the line):
     -d, --device <sel>              Select device(s): by name or by list number.
                                     Comma-separated and/or repeatable:
-                                      keylight on -d 1,3
-                                      keylight off -d studio -d desk
+                                      klight on -d 1,3
+                                      klight off -d studio -d desk
                                     If omitted, the default device(s) are used.
 
 Free to use (public domain). If you like it, buy me a coffee or a beer:
@@ -55,8 +55,9 @@ import time
 import urllib.error
 import urllib.request
 
-CONFIG_DIR = os.path.expanduser("~/.config/keylight")
+CONFIG_DIR = os.path.expanduser("~/.config/klight")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
+OLD_CONFIG_DIR = os.path.expanduser("~/.config/keylight")  # before the rename
 SERVICE_TYPE = "_elg._tcp"
 DEFAULT_PORT = 9123
 HTTP_TIMEOUT = 4
@@ -77,6 +78,9 @@ POWERON_RESTORE = 2  # restore last used state
 # Config persistence
 # --------------------------------------------------------------------------- #
 def load_config():
+    # One-time move of the config from the tool's old name.
+    if not os.path.exists(CONFIG_DIR) and os.path.isdir(OLD_CONFIG_DIR):
+        os.rename(OLD_CONFIG_DIR, CONFIG_DIR)
     try:
         with open(CONFIG_PATH) as f:
             cfg = json.load(f)
@@ -258,12 +262,12 @@ def identify(dev):
 # Helpers
 # --------------------------------------------------------------------------- #
 def die(msg, code=1):
-    print(f"keylight: {msg}", file=sys.stderr)
+    print(f"klight: {msg}", file=sys.stderr)
     sys.exit(code)
 
 
 def ordered_devices(cfg):
-    """Devices as an ordered list of (name, dev) — index matches `keylight devices`."""
+    """Devices as an ordered list of (name, dev) — index matches `klight devices`."""
     return list(cfg["devices"].items())
 
 
@@ -294,7 +298,7 @@ def resolve_selector(cfg, sel):
     if sel.isdigit():
         i = int(sel)
         if not (1 <= i <= len(devices)):
-            die(f"device #{i} out of range (have {len(devices)}). See `keylight devices`.")
+            die(f"device #{i} out of range (have {len(devices)}). See `klight devices`.")
         return devices[i - 1][0]
     if sel not in cfg["devices"]:
         die(f"unknown device '{sel}'. Known: {', '.join(cfg['devices']) or '(none)'}")
@@ -327,7 +331,7 @@ def select_targets(cfg, selectors):
             if len(cfg["devices"]) == 1:
                 names = list(cfg["devices"])
             else:
-                die("no default device set. Use `keylight default <name|#>` "
+                die("no default device set. Use `klight default <name|#>` "
                     "or pass `-d <name|#>`.")
     return [(n, cfg["devices"][n]) for n in names]
 
@@ -376,7 +380,7 @@ def do_cct(cfg, name, dev, rest):
 
 
 def do_set(cfg, name, dev, rest):
-    """Brightness + CCT in one read/write: `keylight 0.15 3500`."""
+    """Brightness + CCT in one read/write: `klight 0.15 3500`."""
     light = get_light(dev)
     light["brightness"] = rest["brightness"]
     light["temperature"] = rest["mired"]
@@ -420,7 +424,7 @@ def do_name(cfg, name, dev, rest):
     set_name(dev, new_name)
     cfg["devices"][name]["display_name"] = new_name
     print(f"[{name}] renamed light to '{new_name}'. "
-          f"(Run `keylight detect` if its network name changed.)")
+          f"(Run `klight detect` if its network name changed.)")
 
 
 def do_poweron(cfg, name, dev, rest):
@@ -480,14 +484,14 @@ def parse_light_args(command, rest):
     out = {}
     if command == "brightness":
         if not rest:
-            die("usage: keylight brightness <0.0-1.0>")
+            die("usage: klight brightness <0.0-1.0>")
         try:
             out["brightness"] = frac_to_brightness(rest[0])
         except (ValueError, OverflowError):
             die(f"invalid brightness '{rest[0]}' (expected 0.0-1.0)")
     elif command == "cct":
         if not rest:
-            die("usage: keylight cct <kelvin>")
+            die("usage: klight cct <kelvin>")
         try:
             asked = int(float(rest[0]))
         except (ValueError, OverflowError):
@@ -496,12 +500,12 @@ def parse_light_args(command, rest):
         out.update(asked=asked, mired=mired, clipped=mired_to_kelvin(mired))
     elif command == "set":
         if len(rest) != 2:
-            die("usage: keylight <brightness 0.0-1.0> <kelvin>   e.g. keylight 0.15 3500")
+            die("usage: klight <brightness 0.0-1.0> <kelvin>   e.g. klight 0.15 3500")
         out.update(parse_light_args("brightness", [rest[0]]))
         out.update(parse_light_args("cct", [rest[1]]))
     elif command == "name":
         if not rest:
-            die('usage: keylight name "New Name"')
+            die('usage: klight name "New Name"')
         out["name"] = " ".join(rest)
     elif command == "poweron":
         if not rest:
@@ -522,7 +526,7 @@ def parse_light_args(command, rest):
                 except (ValueError, OverflowError):
                     die(f"invalid temperature '{rest[2]}' (expected Kelvin)")
         else:
-            die("usage: keylight poweron [restore | fixed [<brightness> <kelvin>]]")
+            die("usage: klight poweron [restore | fixed [<brightness> <kelvin>]]")
     return out
 
 
@@ -534,7 +538,7 @@ def cmd_preset(cfg, targets, rest):
 
     if not rest:  # list
         if not presets:
-            print("No presets. Store one with: keylight preset -store <name>")
+            print("No presets. Store one with: klight preset -store <name>")
             return
         print("Presets:")
         for pname, p in presets.items():
@@ -545,7 +549,7 @@ def cmd_preset(cfg, targets, rest):
 
     if rest[0] in ("-store", "--store", "--s", "-s"):  # store from current state
         if len(rest) < 2:
-            die("usage: keylight preset -store <name>")
+            die("usage: klight preset -store <name>")
         pname = rest[1]
         # Snapshot the first selected light that answers.
         for name, dev in targets:
@@ -553,7 +557,7 @@ def cmd_preset(cfg, targets, rest):
                 light = get_light(dev)
                 break
             except urllib.error.URLError as e:
-                print(f"keylight: [{name}] could not reach {dev['host']}:{dev['port']} ({e}).",
+                print(f"klight: [{name}] could not reach {dev['host']}:{dev['port']} ({e}).",
                       file=sys.stderr)
         else:
             die("no lights reachable; preset not stored.")
@@ -570,7 +574,7 @@ def cmd_preset(cfg, targets, rest):
     if rest[0] in ("-delete", "--delete", "--d"):
         names = list(dict.fromkeys(rest[1:]))
         if not names:
-            die("usage: keylight preset -delete <name> ...")
+            die("usage: klight preset -delete <name> ...")
         missing = [n for n in names if n not in presets]
         if missing:
             die(f"unknown preset(s): {', '.join(missing)}. "
@@ -594,7 +598,7 @@ def cmd_preset(cfg, targets, rest):
             put_light(dev, light)
         except urllib.error.URLError as e:
             errors += 1
-            print(f"keylight: [{name}] could not reach {dev['host']}:{dev['port']} ({e}).",
+            print(f"klight: [{name}] could not reach {dev['host']}:{dev['port']} ({e}).",
                   file=sys.stderr)
             continue
         record_last_settings(cfg, name, light)
@@ -658,7 +662,7 @@ def cmd_scene(cfg, selectors, rest):
 
     if not rest:  # list
         if not scenes:
-            print("No scenes. Store one with: keylight scene -store <name>")
+            print("No scenes. Store one with: klight scene -store <name>")
             return
         print("Scenes:")
         for sname, sc in scenes.items():
@@ -669,13 +673,13 @@ def cmd_scene(cfg, selectors, rest):
 
     if rest[0] in ("-store", "--store", "--s", "-s"):
         if len(rest) < 2:
-            die("usage: keylight scene -store <name>")
+            die("usage: klight scene -store <name>")
         sname, entries = rest[1], []
         for name, dev in targets():
             try:
                 light = get_light(dev)
             except urllib.error.URLError:
-                print(f"keylight: [{name}] unreachable — left out of the scene.",
+                print(f"klight: [{name}] unreachable — left out of the scene.",
                       file=sys.stderr)
                 continue
             entries.append({
@@ -696,7 +700,7 @@ def cmd_scene(cfg, selectors, rest):
     if rest[0] in ("-delete", "--delete", "--d"):
         names = list(dict.fromkeys(rest[1:]))
         if not names:
-            die("usage: keylight scene -delete <name> ...")
+            die("usage: klight scene -delete <name> ...")
         missing = [n for n in names if n not in scenes]
         if missing:
             die(f"unknown scene(s): {', '.join(missing)}. "
@@ -733,7 +737,7 @@ def cmd_scene(cfg, selectors, rest):
             put_light(dev, light)
         except urllib.error.URLError as err:
             errors += 1
-            print(f"keylight: [{name}] could not reach {dev['host']}:{dev['port']} ({err}).",
+            print(f"klight: [{name}] could not reach {dev['host']}:{dev['port']} ({err}).",
                   file=sys.stderr)
             continue
         record_last_settings(cfg, name, light)
@@ -749,10 +753,10 @@ def cmd_scene(cfg, selectors, rest):
 
 
 def cmd_copy(cfg, rest):
-    """keylight copy <source> <target>... : give target(s) the source's look."""
+    """klight copy <source> <target>... : give target(s) the source's look."""
     sels = _split_selectors(rest)
     if len(sels) < 2:
-        die("usage: keylight copy <source> <target> ...   (names or list numbers)")
+        die("usage: klight copy <source> <target> ...   (names or list numbers)")
     src = resolve_selector(cfg, sels[0])
     tgts = [t for t in dict.fromkeys(resolve_selector(cfg, s) for s in sels[1:]) if t != src]
     if not tgts:
@@ -775,7 +779,7 @@ def cmd_copy(cfg, rest):
             put_light(dev, light)
         except urllib.error.URLError as e:
             errors += 1
-            print(f"keylight: [{name}] could not reach {dev['host']}:{dev['port']} ({e}).",
+            print(f"klight: [{name}] could not reach {dev['host']}:{dev['port']} ({e}).",
                   file=sys.stderr)
             continue
         record_last_settings(cfg, name, light)
@@ -847,7 +851,7 @@ def cmd_detect(cfg, rest):
 def cmd_devices(cfg, rest):
     devices = ordered_devices(cfg)
     if not devices:
-        print("No known devices. Run: keylight detect")
+        print("No known devices. Run: klight detect")
         return
     defaults = set(cfg.get("default_devices", []))
     for i, (name, d) in enumerate(devices, 1):
@@ -858,7 +862,7 @@ def cmd_devices(cfg, rest):
 
 def cmd_remove(cfg, rest):
     if not rest:
-        die("usage: keylight remove <name|#> ...")
+        die("usage: klight remove <name|#> ...")
     names = []
     for sel in _split_selectors(rest):
         names.append(resolve_selector(cfg, sel))
@@ -927,7 +931,7 @@ def main():
 
     command, rest = argv[0], argv[1:]
     command = COMMAND_ALIASES.get(command, command)
-    if _is_number(command):  # `keylight 0.15 3500` -> brightness + cct
+    if _is_number(command):  # `klight 0.15 3500` -> brightness + cct
         command, rest = "set", argv
     cfg = load_config()
 
@@ -946,7 +950,7 @@ def main():
         return
 
     if command not in LIGHT_COMMANDS:
-        die(f"unknown command '{command}'. Try: keylight --help")
+        die(f"unknown command '{command}'. Try: klight --help")
 
     targets = select_targets(cfg, selectors)
     if command in SINGLE_TARGET and len(targets) > 1:
@@ -964,8 +968,8 @@ def main():
             handler(cfg, name, dev, parsed)
         except urllib.error.URLError as e:
             errors += 1
-            print(f"keylight: [{name}] could not reach {dev['host']}:{dev['port']} "
-                  f"({e}). Try `keylight detect`.", file=sys.stderr)
+            print(f"klight: [{name}] could not reach {dev['host']}:{dev['port']} "
+                  f"({e}). Try `klight detect`.", file=sys.stderr)
     save_config(cfg)
     if errors:
         sys.exit(1)

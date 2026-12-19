@@ -1,4 +1,6 @@
-# keylight
+# klight
+
+*The k in klight is silent.*
 
 A tiny, dependency-free CLI to control Elgato Key Lights (including the older
 **Key Light Mk2**) over your local network. It speaks each light's built-in REST
@@ -8,14 +10,14 @@ Elgato Control Center needed.
 ## Install
 
 ```bash
-chmod +x keylight
+chmod +x klight
 # optional: put it on your PATH
-ln -s "$PWD/keylight" /usr/local/bin/keylight
+ln -s "$PWD/klight" /usr/local/bin/klight
 ```
 
 ### Requirements
 
-- **macOS 10.15 Catalina or later.** keylight uses macOS's built-in `dns-sd`
+- **macOS 10.15 Catalina or later.** klight uses macOS's built-in `dns-sd`
   (Bonjour) to find lights.
 - **Python 3.7 or later.** macOS doesn't include Python itself: the first time
   you run `python3`, macOS offers to install Apple's Command Line Tools, which
@@ -27,12 +29,14 @@ ln -s "$PWD/keylight" /usr/local/bin/keylight
 Power the light on (it only appears on the network when it has power), then:
 
 ```bash
-keylight detect
+klight detect
 ```
 
 This scans for lights, saves the first one as `keylight` (and as the default
-device), and stores everything in `~/.config/keylight/config.json`. Running
-`keylight on` before any device is known will auto-detect and save one for you.
+device), and stores everything in `~/.config/klight/config.json`. Running
+`klight on` before any device is known will auto-detect and save one for you.
+If you used klight back when it was called `keylight`, your old
+`~/.config/keylight` folder is moved there automatically.
 
 ## Light commands
 
@@ -40,36 +44,36 @@ Act on the selected / default device(s).
 
 | Command | What it does |
 |---|---|
-| `keylight on` | Turn on to the last settings the CLI saw. **No-op if already on.** |
-| `keylight off` | Turn off (remembers the current look first, so `on` restores it). |
-| `keylight brightness 0.4` | Set brightness, `0.0`–`1.0`. Alias: `keylight bri 0.4`. |
-| `keylight cct 4500` | Set color temperature in Kelvin; out-of-range clips to the nearest supported (2900K–7000K). |
-| `keylight 0.15 3500` | Set brightness and color temperature together, in one call. |
-| `keylight preset studio` | Apply a stored preset. Alias: `keylight p studio`. |
-| `keylight preset -store studio` | Save the light's **current actual state** as a preset. Alias: `keylight p --s studio`. |
-| `keylight preset -delete studio` | Delete one or more presets. Alias: `keylight p --d studio`. |
-| `keylight preset` | List presets. Alias: `keylight p`. |
-| `keylight scene interview` | Apply a scene: each light gets its own stored setting. |
-| `keylight scene -store interview` | Store every light's **current actual state** as a scene. Alias: `--s`. |
-| `keylight scene -delete interview` | Delete one or more scenes. Alias: `--d`. |
-| `keylight scene` | List scenes. |
-| `keylight copy key fill` | Give one or more lights the current look of another (names or list numbers). |
-| `keylight status` | Show on/brightness/cct. |
-| `keylight info` | Model, firmware, serial, IP, and supported CCT range. |
-| `keylight identify` | Flash the light so you can spot it. |
-| `keylight name "Studio Key"` | Rename the light (its displayName). Single device only. |
-| `keylight poweron` | Show the light's power-on behavior. |
-| `keylight poweron restore` | On power-up, restore the last used state. |
-| `keylight poweron fixed 0.2 4500` | On power-up, use a fixed brightness/CCT. |
+| `klight on` | Turn on to the last settings the CLI saw. **No-op if already on.** |
+| `klight off` | Turn off (remembers the current look first, so `on` restores it). |
+| `klight brightness 0.4` | Set brightness, `0.0`–`1.0`. Alias: `klight bri 0.4`. |
+| `klight cct 4500` | Set color temperature in Kelvin; out-of-range clips to the nearest supported (2900K–7000K). |
+| `klight 0.15 3500` | Set brightness and color temperature together, in one call. |
+| `klight preset studio` | Apply a stored preset. Alias: `klight p studio`. |
+| `klight preset -store studio` | Save the light's **current actual state** as a preset. Alias: `klight p --s studio`. |
+| `klight preset -delete studio` | Delete one or more presets. Alias: `klight p --d studio`. |
+| `klight preset` | List presets. Alias: `klight p`. |
+| `klight scene interview` | Apply a scene: each light gets its own stored setting. |
+| `klight scene -store interview` | Store every light's **current actual state** as a scene. Alias: `--s`. |
+| `klight scene -delete interview` | Delete one or more scenes. Alias: `--d`. |
+| `klight scene` | List scenes. |
+| `klight copy key fill` | Give one or more lights the current look of another (names or list numbers). |
+| `klight status` | Show on/brightness/cct. |
+| `klight info` | Model, firmware, serial, IP, and supported CCT range. |
+| `klight identify` | Flash the light so you can spot it. |
+| `klight name "Studio Key"` | Rename the light (its displayName). Single device only. |
+| `klight poweron` | Show the light's power-on behavior. |
+| `klight poweron restore` | On power-up, restore the last used state. |
+| `klight poweron fixed 0.2 4500` | On power-up, use a fixed brightness/CCT. |
 
 ## Device management
 
 | Command | What it does |
 |---|---|
-| `keylight detect` | Scan the LAN and remember lights (see default-selection rules below). `--name NAME` to name a single found light. |
-| `keylight devices` | List known devices, numbered; `*` marks a default. |
-| `keylight remove <name\|#>...` | Forget device(s). |
-| `keylight default <name\|#>...` | Set the default device(s). |
+| `klight detect` | Scan the LAN and remember lights (see default-selection rules below). `--name NAME` to name a single found light. |
+| `klight devices` | List known devices, numbered; `*` marks a default. |
+| `klight remove <name\|#>...` | Forget device(s). |
+| `klight default <name\|#>...` | Set the default device(s). |
 
 **`detect` picks the default automatically:**
 
@@ -84,20 +88,20 @@ defaults together.
 fan out to all of them.
 
 ```bash
-keylight default studio desk      # or: keylight default 1,2
-keylight off                      # turns off both
+klight default studio desk      # or: klight default 1,2
+klight off                      # turns off both
 ```
 
 ## Device selection (`-d`)
 
 Any light command takes `-d` / `--device` to target specific devices, by **name**
-or by **list number** (as shown in `keylight devices`). It can appear anywhere on
+or by **list number** (as shown in `klight devices`). It can appear anywhere on
 the line, be comma-separated, and/or repeated:
 
 ```bash
-keylight on -d 1,3
-keylight brightness 0.5 -d studio -d desk
-keylight cct 5000 -d=2
+klight on -d 1,3
+klight brightness 0.5 -d studio -d desk
+klight cct 5000 -d=2
 ```
 
 If `-d` is omitted, the default device(s) are used.
@@ -132,7 +136,7 @@ it maps them in this order:
 - **`preset -store`** captures whatever the light is doing right now, so you can
   dial in a look in any app and snapshot it.
 - **`name`** changes the light's advertised name; if its network name shifts,
-  run `keylight detect` again.
+  run `klight detect` again.
 
 ## Color temperature & power-on mapping
 
@@ -148,7 +152,7 @@ controlling the light and its settings.
 
 ## License & support
 
-keylight is free: it's released into the public domain (see [LICENSE](LICENSE)),
+klight is free: it's released into the public domain (see [LICENSE](LICENSE)),
 so you can use, copy and change it however you like.
 
 If it's useful to you, you can
