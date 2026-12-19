@@ -93,6 +93,9 @@ def save_config(cfg):
 # Unit conversions
 # --------------------------------------------------------------------------- #
 def kelvin_to_mired(kelvin):
+    # Clamp in Kelvin first: avoids dividing by zero and sends 0/negative
+    # values to the warmest end rather than the coolest.
+    kelvin = max(KELVIN_WARMEST, min(KELVIN_COOLEST, kelvin))
     return max(MIRED_MIN, min(MIRED_MAX, round(1_000_000 / kelvin)))
 
 
@@ -454,14 +457,14 @@ def parse_light_args(command, rest):
             die("usage: keylight brightness <0.0-1.0>")
         try:
             out["brightness"] = frac_to_brightness(rest[0])
-        except ValueError:
+        except (ValueError, OverflowError):
             die(f"invalid brightness '{rest[0]}' (expected 0.0-1.0)")
     elif command == "cct":
         if not rest:
             die("usage: keylight cct <kelvin>")
         try:
             asked = int(float(rest[0]))
-        except ValueError:
+        except (ValueError, OverflowError):
             die(f"invalid temperature '{rest[0]}' (expected Kelvin, e.g. 4500)")
         mired = kelvin_to_mired(asked)
         out.update(asked=asked, mired=mired, clipped=mired_to_kelvin(mired))
@@ -480,12 +483,12 @@ def parse_light_args(command, rest):
             if len(rest) >= 2:
                 try:
                     out["brightness"] = frac_to_brightness(rest[1])
-                except ValueError:
+                except (ValueError, OverflowError):
                     die(f"invalid brightness '{rest[1]}' (expected 0.0-1.0)")
             if len(rest) >= 3:
                 try:
                     out["mired"] = kelvin_to_mired(int(float(rest[2])))
-                except ValueError:
+                except (ValueError, OverflowError):
                     die(f"invalid temperature '{rest[2]}' (expected Kelvin)")
         else:
             die("usage: keylight poweron [restore | fixed [<brightness> <kelvin>]]")
