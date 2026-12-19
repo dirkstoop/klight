@@ -9,6 +9,7 @@ LIGHT COMMANDS (act on the selected / default device(s)):
     keylight off                    Turn off (remembers current look first)
     keylight brightness 0.4         Set brightness, 0.0 - 1.0  (alias: bri)
     keylight cct 4500               Set color temperature in Kelvin (clipped to range)
+    keylight 0.15 3500              Set brightness and color temperature together
     keylight preset studio          Apply a stored preset
     keylight preset -store studio   Store the light's CURRENT state as a preset
     keylight preset                 List presets
@@ -359,8 +360,22 @@ def do_cct(cfg, name, dev, rest):
     light["temperature"] = mired
     put_light(dev, light)
     record_last_settings(cfg, name, light)
-    note = f" (clipped to {rest['clipped']}K)" if rest["clipped"] != rest["asked"] else ""
+    out_of_range = not KELVIN_WARMEST <= rest["asked"] <= KELVIN_COOLEST
+    note = f" (clipped from {rest['asked']}K)" if out_of_range else ""
     print(f"[{name}] {rest['clipped']}K{note}. ({describe(light)})")
+
+
+def do_set(cfg, name, dev, rest):
+    """Brightness + CCT in one read/write: `keylight 0.15 3500`."""
+    light = get_light(dev)
+    light["brightness"] = rest["brightness"]
+    light["temperature"] = rest["mired"]
+    put_light(dev, light)
+    record_last_settings(cfg, name, light)
+    out_of_range = not KELVIN_WARMEST <= rest["asked"] <= KELVIN_COOLEST
+    note = f" (clipped from {rest['asked']}K)" if out_of_range else ""
+    print(f"[{name}] brightness {brightness_to_frac(rest['brightness'])}, "
+          f"{rest['clipped']}K{note}. ({describe(light)})")
 
 
 def do_status(cfg, name, dev, rest):
@@ -438,6 +453,7 @@ SINGLE_TARGET = {"name"}
 
 LIGHT_COMMANDS = {
     "on": do_on, "off": do_off, "brightness": do_brightness, "cct": do_cct,
+    "set": do_set,
     "status": do_status, "identify": do_identify, "info": do_info,
     "name": do_name, "poweron": do_poweron, "preset": None,  # preset handled specially
 }
@@ -468,6 +484,11 @@ def parse_light_args(command, rest):
             die(f"invalid temperature '{rest[0]}' (expected Kelvin, e.g. 4500)")
         mired = kelvin_to_mired(asked)
         out.update(asked=asked, mired=mired, clipped=mired_to_kelvin(mired))
+    elif command == "set":
+        if len(rest) != 2:
+            die("usage: keylight <brightness 0.0-1.0> <kelvin>   e.g. keylight 0.15 3500")
+        out.update(parse_light_args("brightness", [rest[0]]))
+        out.update(parse_light_args("cct", [rest[1]]))
     elif command == "name":
         if not rest:
             die('usage: keylight name "New Name"')
@@ -646,6 +667,14 @@ def _split_selectors(tokens):
 # --------------------------------------------------------------------------- #
 # Entry point
 # --------------------------------------------------------------------------- #
+def _is_number(s):
+    try:
+        float(s)
+        return True
+    except ValueError:
+        return False
+
+
 def extract_device_selectors(argv):
     """Pull -d/--device <sel> out of argv from anywhere; return (selectors, clean_argv)."""
     selectors, clean, i = [], [], 0
@@ -675,6 +704,8 @@ def main():
 
     command, rest = argv[0], argv[1:]
     command = COMMAND_ALIASES.get(command, command)
+    if _is_number(command):  # `keylight 0.15 3500` -> brightness + cct
+        command, rest = "set", argv
     cfg = load_config()
 
     # Device-management commands.

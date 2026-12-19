@@ -37,6 +37,7 @@ Act on the selected / default device(s).
 | `keylight off` | Turn off (remembers the current look first, so `on` restores it). |
 | `keylight brightness 0.4` | Set brightness, `0.0`–`1.0`. Alias: `keylight bri 0.4`. |
 | `keylight cct 4500` | Set color temperature in Kelvin; out-of-range clips to the nearest supported (2900K–7000K). |
+| `keylight 0.15 3500` | Set brightness and color temperature together, in one call. |
 | `keylight preset studio` | Apply a stored preset. |
 | `keylight preset -store studio` | Save the light's **current actual state** as a preset. |
 | `keylight preset` | List presets. |
