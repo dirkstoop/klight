@@ -52,10 +52,12 @@ Act on the selected / default device(s).
 | `klight preset studio` | Apply a stored preset. Alias: `klight p studio`. |
 | `klight preset -store studio` | Save the light's **current actual state** as a preset. Alias: `klight p --s studio`. |
 | `klight preset -delete studio` | Delete one or more presets. Alias: `klight p --d studio`. |
+| `klight preset -rename studio desk` | Rename a preset. Alias: `klight p --r studio desk`. |
 | `klight preset` | List presets. Alias: `klight p`. |
 | `klight scene interview` | Apply a scene: each light gets its own stored setting. |
 | `klight scene -store interview` | Store every light's **current actual state** as a scene. Alias: `--s`. |
 | `klight scene -delete interview` | Delete one or more scenes. Alias: `--d`. |
+| `klight scene -rename interview talk` | Rename a scene. Alias: `--r`. |
 | `klight scene` | List scenes. |
 | `klight copy key fill` | Give one or more lights the current look of another (names or list numbers). |
 | `klight status` | Show on/brightness/cct. |

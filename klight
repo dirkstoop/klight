@@ -15,10 +15,12 @@ LIGHT COMMANDS (act on the selected / default device(s)):
     klight preset studio          Apply a stored preset           (alias: p studio)
     klight preset -store studio   Store CURRENT state as a preset (alias: p --s studio)
     klight preset -delete studio  Delete preset(s)                (alias: p --d studio)
+    klight preset -rename a b     Rename a preset                 (alias: p --r a b)
     klight preset                 List presets                    (alias: p)
     klight scene interview        Apply a scene (one setting per light)
     klight scene -store interview Store every light's CURRENT state as a scene (or --s)
     klight scene -delete interview Delete scene(s) (or --d)
+    klight scene -rename a b        Rename a scene (or --r)
     klight scene                  List scenes
     klight copy key fill          Give 'fill' the look of 'key' (names or list numbers)
     klight status                 Show current on/brightness/cct state
@@ -576,6 +578,29 @@ def parse_light_args(command, rest):
 # --------------------------------------------------------------------------- #
 # preset (special: list / store / apply)
 # --------------------------------------------------------------------------- #
+RENAME_FLAGS = ("-rename", "--rename", "--r")
+
+
+def rename_saved(cfg, store, kind, rest):
+    """`klight preset|scene -rename <old> <new>`, keeping list order."""
+    if len(rest) != 3:
+        die(f"usage: klight {kind} -rename <old> <new>")
+    old, new = rest[1], rest[2]
+    if old not in store:
+        die(f"unknown {kind} '{old}'. Known: {', '.join(store) or '(none)'}")
+    if new == old:
+        return
+    if new in store:
+        die(f"there's already a {kind} called '{new}'.")
+    if new.startswith("-"):
+        die(f"'{new}' can't be a {kind} name: it looks like an option.")
+    renamed = {(new if k == old else k): v for k, v in store.items()}
+    store.clear()
+    store.update(renamed)
+    save_config(cfg)
+    print(f"Renamed {kind} '{old}' to '{new}'.")
+
+
 def cmd_preset(cfg, targets, rest):
     presets = cfg["presets"]
 
@@ -611,6 +636,10 @@ def cmd_preset(cfg, targets, rest):
         }
         save_config(cfg)
         print(f"Stored preset '{pname}' from [{name}]'s current state. ({describe(light)})")
+        return
+
+    if rest[0] in RENAME_FLAGS:
+        rename_saved(cfg, presets, "preset", rest)
         return
 
     # delete (no `-d`: that's the global device selector)
@@ -738,6 +767,10 @@ def cmd_scene(cfg, selectors, rest):
         scenes[sname] = {"lights": entries}
         save_config(cfg)
         print(f"Stored scene '{sname}' ({len(entries)} light(s)).")
+        return
+
+    if rest[0] in RENAME_FLAGS:
+        rename_saved(cfg, scenes, "scene", rest)
         return
 
     if rest[0] in ("-delete", "--delete", "--d"):
