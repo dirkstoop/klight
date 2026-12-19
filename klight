@@ -33,6 +33,11 @@ DEVICE MANAGEMENT:
     klight remove <name|#>...     Forget device(s)
     klight default <name|#>...    Set the default device(s); on/off/etc. fan out to all
 
+SHORT ALIASES:
+    b brightness   c cct   p preset   s status   i info
+    f identify (flash)   n name   l devices (list)
+    e.g. `klight b 0.3`, `klight c 4000`, `klight l`
+
 DEVICE SELECTION (works on any light command, anywhere on the line):
     -d, --device <sel>              Select device(s): by name or by list number.
                                     Comma-separated and/or repeatable:
@@ -473,7 +478,16 @@ LIGHT_COMMANDS = {
 }
 
 # Short aliases for commands (resolved to their canonical name before dispatch).
-COMMAND_ALIASES = {"bri": "brightness", "p": "preset"}
+COMMAND_ALIASES = {
+    "b": "brightness", "bri": "brightness",
+    "c": "cct",
+    "p": "preset",
+    "s": "status",
+    "i": "info",
+    "f": "identify",   # flash
+    "n": "name",
+    "l": "devices",    # list
+}
 
 
 # --------------------------------------------------------------------------- #

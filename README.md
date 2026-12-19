@@ -92,6 +92,21 @@ klight default studio desk      # or: klight default 1,2
 klight off                      # turns off both
 ```
 
+## Short aliases
+
+| Alias | Command |
+|---|---|
+| `b` (or `bri`) | `brightness` |
+| `c` | `cct` |
+| `p` | `preset` |
+| `s` | `status` |
+| `i` | `info` |
+| `f` | `identify` (flash) |
+| `n` | `name` |
+| `l` | `devices` (list) |
+
+For example `klight b 0.3`, `klight c 4000`, `klight l`.
+
 ## Device selection (`-d`)
 
 Any light command takes `-d` / `--device` to target specific devices, by **name**
